@@ -1,0 +1,25 @@
+workflows:
+  android-attendance:
+    name: Attendance Android APK
+    max_build_duration: 30
+    instance_type: linux_x2
+    environment:
+      flutter: stable
+    scripts:
+      - name: Put main.dart in lib folder
+        script: |
+          mkdir -p lib
+          if [ -f main.dart ]; then mv main.dart lib/main.dart; fi
+      - name: Create Android project files
+        script: |
+          cp lib/main.dart /tmp/main.dart.bak
+          flutter create --platforms=android --project-name attendance_app --org com.example .
+          cp /tmp/main.dart.bak lib/main.dart
+      - name: Add location permissions
+        script: python3 add_permissions.py
+      - name: Get packages
+        script: flutter pub get
+      - name: Build APK
+        script: flutter build apk --release
+    artifacts:
+      - build/app/outputs/flutter-apk/*.apk
