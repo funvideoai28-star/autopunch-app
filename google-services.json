@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "810933752826",
+    "project_id": "autopunch-d9b79",
+    "storage_bucket": "autopunch-d9b79.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:810933752826:android:ef345fe87d531724ce8a43",
+        "android_client_info": {
+          "package_name": "com.example.attendance_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBpJdhTcAyH_T-euv9wvRk7oiKMpR87RcQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
