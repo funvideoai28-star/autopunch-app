@@ -6,19 +6,6 @@ workflows:
     environment:
       flutter: stable
     scripts:
-      - name: Use the newest uploaded files
-        script: |
-          python3 - <<'PYEOF'
-          import os, re
-          items = []
-          for f in os.listdir('.'):
-              m = re.match(r'^(.*) \((\d+)\)(\.[^.]+)$', f)
-              if m:
-                  items.append((int(m.group(2)), f, m.group(1) + m.group(3)))
-          for n, old, new in sorted(items):
-              os.replace(old, new)
-              print('renamed', old, '->', new)
-          PYEOF
       - name: Put main.dart in lib folder
         script: |
           mkdir -p lib
@@ -32,18 +19,6 @@ workflows:
         script: python3 add_permissions.py
       - name: Add Firebase settings
         script: python3 add_firebase.py
-      - name: Turn off Android lint check (it crashes)
-        script: |
-          mkdir -p ~/.gradle/init.d
-          cat > ~/.gradle/init.d/nolint.gradle <<'GEOF'
-          allprojects {
-              tasks.configureEach {
-                  if (name.startsWith('lintVital')) {
-                      enabled = false
-                  }
-              }
-          }
-          GEOF
       - name: Get packages
         script: flutter pub get
       - name: Build APK

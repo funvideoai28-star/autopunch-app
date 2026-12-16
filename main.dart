@@ -54,6 +54,13 @@ class Store extends ChangeNotifier {
   String? currentSite; // name of the factory where worker is checked in
   double? lastDistance;
   String status = 'Starting...';
+
+  // Payroll settings for the currently selected employee.
+  double monthlySalary = 23000;
+  int payrollDays = 26;
+  double normalDutyHours = 8;
+  double overtimeMultiplier = 1.5;
+  double? fixedOvertimeRate; // optional direct ₹/hour override
   StreamSubscription<Position>? sub;
 
   Future<void> init() async {
@@ -82,6 +89,11 @@ class Store extends ChangeNotifier {
     workerId = prefs.getString('workerId') ?? '';
     workerName = prefs.getString('workerName') ?? '';
     companyCode = prefs.getString('companyCode') ?? '';
+    monthlySalary = prefs.getDouble('monthlySalary') ?? 23000;
+    payrollDays = prefs.getInt('payrollDays') ?? 26;
+    normalDutyHours = prefs.getDouble('normalDutyHours') ?? 8;
+    overtimeMultiplier = prefs.getDouble('overtimeMultiplier') ?? 1.5;
+    fixedOvertimeRate = prefs.getDouble('fixedOvertimeRate');
 
     await _initFirebase();
 
@@ -102,6 +114,63 @@ class Store extends ChangeNotifier {
 
   Future<void> _saveEvents() async =>
       prefs.setString('events', jsonEncode(events));
+
+  Future<void> savePayrollSettings({
+    required double salary,
+    required int days,
+    required double dutyHours,
+    required double otMultiplier,
+    double? fixedOtRate,
+  }) async {
+    monthlySalary = salary;
+    payrollDays = days;
+    normalDutyHours = dutyHours;
+    overtimeMultiplier = otMultiplier;
+    fixedOvertimeRate = fixedOtRate;
+    await prefs.setDouble('monthlySalary', salary);
+    await prefs.setInt('payrollDays', days);
+    await prefs.setDouble('normalDutyHours', dutyHours);
+    await prefs.setDouble('overtimeMultiplier', otMultiplier);
+    if (fixedOtRate == null) {
+      await prefs.remove('fixedOvertimeRate');
+    } else {
+      await prefs.setDouble('fixedOvertimeRate', fixedOtRate);
+    }
+    notifyListeners();
+  }
+
+  // Builds one work session for each IN -> OUT pair. Overnight shifts are
+  // attributed to the date on which the employee checked in.
+  List<Map<String, dynamic>> payrollSessions(DateTime month) {
+    final sorted = [...events]..sort((a, b) =>
+        DateTime.parse(a['time'] as String)
+            .compareTo(DateTime.parse(b['time'] as String)));
+    final result = <Map<String, dynamic>>[];
+    Map<String, dynamic>? open;
+    for (final event in sorted) {
+      if (event['type'] == 'IN') {
+        open ??= event;
+      } else if (event['type'] == 'OUT' && open != null) {
+        final start = DateTime.parse(open!['time'] as String);
+        final end = DateTime.parse(event['time'] as String);
+        if (start.year == month.year && start.month == month.month &&
+            end.isAfter(start)) {
+          result.add({'start': start, 'end': end,
+            'hours': end.difference(start).inSeconds / 3600.0});
+        }
+        open = null;
+      }
+    }
+    if (open != null) {
+      final start = DateTime.parse(open!['time'] as String);
+      final now = DateTime.now();
+      if (start.year == month.year && start.month == month.month && now.isAfter(start)) {
+        result.add({'start': start, 'end': now,
+          'hours': now.difference(start).inSeconds / 3600.0});
+      }
+    }
+    return result;
+  }
 
   Future<void> saveProfile(String id, String name, String company) async {
     workerId = id;
@@ -480,6 +549,15 @@ class _HomePageState extends State<HomePage> {
                     },
                   ),
                   ListTile(
+                    leading: const Icon(Icons.payments),
+                    title: const Text('Salary and OT'),
+                    onTap: () {
+                      Navigator.pop(context);
+                      Navigator.push(context,
+                          MaterialPageRoute(builder: (_) => const PayrollPage()));
+                    },
+                  ),
+                  ListTile(
                     leading: const Icon(Icons.person),
                     title: const Text('My details'),
                     onTap: () {
@@ -790,4 +868,114 @@ class _ProfilePageState extends State<ProfilePage> {
       ),
     );
   }
+}
+
+
+// ------------------------------------------------------------------
+// Salary & overtime page (employee-specific settings on this device)
+// ------------------------------------------------------------------
+class PayrollPage extends StatefulWidget {
+  const PayrollPage({super.key});
+  @override
+  State<PayrollPage> createState() => _PayrollPageState();
+}
+
+class _PayrollPageState extends State<PayrollPage> {
+  late final salaryC = TextEditingController(text: store.monthlySalary.toStringAsFixed(0));
+  late final daysC = TextEditingController(text: store.payrollDays.toString());
+  late final dutyC = TextEditingController(text: store.normalDutyHours.toString());
+  late final multiplierC = TextEditingController(text: store.overtimeMultiplier.toString());
+  late final fixedOtC = TextEditingController(text: store.fixedOvertimeRate?.toString() ?? '');
+  DateTime month = DateTime.now();
+
+  @override
+  void dispose() {
+    salaryC.dispose(); daysC.dispose(); dutyC.dispose(); multiplierC.dispose(); fixedOtC.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        final sessions = store.payrollSessions(month);
+        final presentDays = <String>{};
+        double totalHours = 0;
+        double totalOt = 0;
+        for (final session in sessions) {
+          final start = session['start'] as DateTime;
+          presentDays.add(DateFormat('yyyy-MM-dd').format(start));
+          final hours = session['hours'] as double;
+          totalHours += hours;
+          totalOt += (hours - store.normalDutyHours).clamp(0.0, double.infinity).toDouble();
+        }
+        final dailyRate = store.payrollDays > 0 ? store.monthlySalary / store.payrollDays : 0.0;
+        final hourlyRate = store.normalDutyHours > 0 ? dailyRate / store.normalDutyHours : 0.0;
+        final otRate = store.fixedOvertimeRate ?? hourlyRate * store.overtimeMultiplier;
+        final earned = dailyRate * presentDays.length + totalOt * otRate;
+        final money = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
+        return Scaffold(
+          appBar: AppBar(title: const Text('Salary & OT Calculator')),
+          body: ListView(padding: const EdgeInsets.all(16), children: [
+            Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Employee: ${store.workerName.isEmpty ? 'Worker' : store.workerName}  •  ID: ${store.workerId.isEmpty ? 'Not set' : store.workerId}', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 12),
+                TextField(controller: salaryC, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Monthly salary (₹)')),
+                TextField(controller: daysC, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Paid working days per month (e.g. 26)')),
+                TextField(controller: dutyC, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Normal duty hours per shift (e.g. 8 or 8.5)')),
+                TextField(controller: multiplierC, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'OT multiplier (e.g. 1.5 or 2.0)')),
+                TextField(controller: fixedOtC, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Fixed OT rate ₹/hour (optional; leave blank to calculate)')),
+                const SizedBox(height: 12),
+                FilledButton.icon(onPressed: () async {
+                  final salary = double.tryParse(salaryC.text.trim());
+                  final days = int.tryParse(daysC.text.trim());
+                  final duty = double.tryParse(dutyC.text.trim());
+                  final mult = double.tryParse(multiplierC.text.trim());
+                  final fixed = fixedOtC.text.trim().isEmpty ? null : double.tryParse(fixedOtC.text.trim());
+                  if (salary == null || salary < 0 || days == null || days < 1 || duty == null || duty <= 0 || mult == null || mult < 0 || (fixedOtC.text.trim().isNotEmpty && (fixed == null || fixed < 0))) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please enter valid salary, days, duty hours and OT rate.')));
+                    return;
+                  }
+                  await store.savePayrollSettings(salary: salary, days: days, dutyHours: duty, otMultiplier: mult, fixedOtRate: fixed);
+                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Payroll settings saved.')));
+                }, icon: const Icon(Icons.save), label: const Text('Save payroll settings')),
+              ]))),
+            const SizedBox(height: 12),
+            Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text(DateFormat('MMMM yyyy').format(month), style: Theme.of(context).textTheme.titleLarge)),
+                IconButton(onPressed: () => setState(() => month = DateTime(month.year, month.month - 1)), icon: const Icon(Icons.chevron_left)),
+                IconButton(onPressed: () => setState(() => month = DateTime(month.year, month.month + 1)), icon: const Icon(Icons.chevron_right)),
+              ]),
+              const Divider(),
+              _payRow('Present days', '${presentDays.length}'),
+              _payRow('Total recorded hours', '${totalHours.toStringAsFixed(2)} hrs'),
+              _payRow('Total overtime', '${totalOt.toStringAsFixed(2)} hrs'),
+              _payRow('Daily salary', money.format(dailyRate)),
+              _payRow('Hourly basic rate', money.format(hourlyRate)),
+              _payRow('OT rate', money.format(otRate)),
+              const Divider(),
+              _payRow('Attendance salary', money.format(dailyRate * presentDays.length)),
+              _payRow('OT amount', money.format(totalOt * otRate)),
+              const Divider(),
+              _payRow('Estimated earned salary', money.format(earned), bold: true),
+              const SizedBox(height: 8),
+              Text('Calculated from saved IN/OUT records on this device. Incomplete shifts and missing punches can change the result. Confirm company payroll rules before using this as the payable amount.', style: Theme.of(context).textTheme.bodySmall),
+            ]))),
+            const SizedBox(height: 8),
+            Text('Shift records', style: Theme.of(context).textTheme.titleMedium),
+            ...sessions.map((s) => ListTile(dense: true, title: Text(DateFormat('dd MMM, hh:mm a').format(s['start'] as DateTime)), subtitle: Text('Duration: ${(s['hours'] as double).toStringAsFixed(2)} hrs  •  OT: ${((s['hours'] as double) - store.normalDutyHours).clamp(0.0, double.infinity).toStringAsFixed(2)} hrs'))),
+            if (sessions.isEmpty) const Text('No completed attendance sessions for this month.'),
+          ]),
+        );
+      },
+    );
+  }
+
+  Widget _payRow(String label, String value, {bool bold = false}) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Row(children: [Expanded(child: Text(label, style: bold ? const TextStyle(fontWeight: FontWeight.bold) : null)), Text(value, style: bold ? const TextStyle(fontWeight: FontWeight.bold, fontSize: 18) : null)]),
+  );
 }
