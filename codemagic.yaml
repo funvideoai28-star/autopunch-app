@@ -17,6 +17,8 @@ workflows:
           cp /tmp/main.dart.bak lib/main.dart
       - name: Add location permissions
         script: python3 add_permissions.py
+      - name: Add Firebase settings
+        script: python3 add_firebase.py
       - name: Get packages
         script: flutter pub get
       - name: Build APK

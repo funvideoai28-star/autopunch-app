@@ -1,9 +1,9 @@
-import re
-
 path = "android/app/src/main/AndroidManifest.xml"
 text = open(path, encoding="utf-8").read()
 
 perms = [
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.ACCESS_FINE_LOCATION",
     "android.permission.ACCESS_COARSE_LOCATION",
     "android.permission.ACCESS_BACKGROUND_LOCATION",
